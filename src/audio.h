@@ -28,10 +28,10 @@ static void put32(uint8_t*p,uint32_t v){for(int i=0;i<4;i++)p[i]=v>>(8*i);}
 static uint16_t get16(const uint8_t*p){return p[0]|(p[1]<<8);}
 static uint32_t get32(const uint8_t*p){return uint32_t(p[0])|(uint32_t(p[1])<<8)|(uint32_t(p[2])<<16)|(uint32_t(p[3])<<24);}
 static void header(uint8_t*p,size_t n){memcpy(p,"RIFF",4);put32(p+4,n+36);memcpy(p+8,"WAVEfmt ",8);put32(p+16,16);put16(p+20,1);put16(p+22,1);put32(p+24,RATE);put32(p+28,RATE*2);put16(p+32,2);put16(p+34,16);memcpy(p+36,"data",4);put32(p+40,n);}
-static uint8_t* record(size_t &n,int seconds=5){n=0;if(!ready)return nullptr;amp(false);reg(0x31,0x60);size_t max=RATE*2*seconds;uint8_t *wav=(uint8_t*)heap_caps_malloc(max+44,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);if(!wav){reg(0x31,0);return nullptr;}
+static uint8_t* record(size_t &n,int seconds=5){n=0;if(!ready)return nullptr;amp(false);reg(0x31,0x60);size_t maxBytes=RATE*2*seconds;uint8_t *wav=(uint8_t*)heap_caps_malloc(maxBytes+44,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);if(!wav){reg(0x31,0);return nullptr;}
  int16_t block[512];size_t done=0;uint32_t start=millis(); // discard buffered samples before recording
  for(int i=0;i<8;i++){size_t z;i2s_read(I2S_NUM_0,block,sizeof(block),&z,pdMS_TO_TICKS(40));}
- while(done<max&&!cancelJob&&millis()-start<(uint32_t)(seconds*1000+1200)){size_t got=0;if(i2s_read(I2S_NUM_0,block,sizeof(block),&got,pdMS_TO_TICKS(100))!=ESP_OK)continue;int peak=0;for(size_t i=0;i+1<got/2&&done<max;i+=2){int16_t v=block[i];put16(wav+44+done,(uint16_t)v);done+=2;peak=max(peak,abs((int)v));}meter=peak;}
+ while(done<maxBytes&&!cancelJob&&millis()-start<(uint32_t)(seconds*1000+1200)){size_t got=0;if(i2s_read(I2S_NUM_0,block,sizeof(block),&got,pdMS_TO_TICKS(100))!=ESP_OK)continue;int peak=0;for(size_t i=0;i+1<got/2&&done<maxBytes;i+=2){int16_t v=block[i];put16(wav+44+done,(uint16_t)v);done+=2;peak=max(peak,abs((int)v));}meter=peak;}
  meter=0;reg(0x31,0);if(cancelJob||done<3200){free(wav);return nullptr;}header(wav,done);n=done+44;return wav;}
 // PCM WAV, 16-bit mono/stereo. Resample to the codec's known 16 kHz clock.
 static bool play(Stream&f,size_t total){if(!ready||total<44)return false;uint8_t h[12];if(f.readBytes(h,12)!=12||memcmp(h,"RIFF",4)||memcmp(h+8,"WAVE",4))return false;size_t pos=12;int rate=0,ch=0,bits=0,format=0;uint32_t bytes=0;
@@ -55,7 +55,7 @@ static uint8_t* listen(size_t &n,int threshold,const std::atomic<bool>&occupied,
  size_t got=0;if(i2s_read(I2S_NUM_0,block,sizeof(block),&got,pdMS_TO_TICKS(90))!=ESP_OK||got<4)continue;int64_t sum=0;size_t samples=got/4;for(size_t i=0;i<samples;i++){int v=block[2*i];sum+=int64_t(v)*v;}int rms=sqrt(double(sum)/samples);meter=rms*3;bool loud=rms>=threshold;
  if(!triggered){for(size_t i=0;i<samples;i++){put16(wav+44+2*at,(uint16_t)block[2*i]);at=(at+1)%pre;seen=min(pre,seen+1);}consecutive=loud?consecutive+1:0;if(consecutive>=3){ // rotate ring in-place using a small scratch buffer
   uint8_t* tmp=(uint8_t*)malloc(seen*2);if(!tmp)break;size_t first=(at+pre-seen)%pre;for(size_t i=0;i<seen;i++){size_t src=(first+i)%pre;tmp[2*i]=wav[44+2*src];tmp[2*i+1]=wav[45+2*src];}memcpy(wav+44,tmp,seen*2);free(tmp);done=seen;triggered=true;silent=0;}
- }else{for(size_t i=0;i<samples&&done<maxSamples;i++)put16(wav+44+2*done++,(uint16_t)block[2*i]);silent=loud?0:silent+samples;if(silent>=RATE||done>=maxSamples)break;}
+ }else{for(size_t i=0;i<samples&&done<maxBytesSamples;i++)put16(wav+44+2*done++,(uint16_t)block[2*i]);silent=loud?0:silent+samples;if(silent>=RATE||done>=maxSamples)break;}
  }
  meter=0;reg(0x31,0);if(!triggered||done<RATE/3||occupied||!enabled){free(wav);return nullptr;}header(wav,done*2);n=done*2+44;return wav;
 }
