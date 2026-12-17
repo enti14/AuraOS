@@ -14,8 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
       - name: Install build tools
@@ -46,7 +46,7 @@ jobs:
           python .github/scripts/make-flasher.py dist/AuraOS-merged.bin dist/AuraOS-Webflasher.html
           cp docs/FONT-LICENSE.txt dist/
           cp preview/*.png dist/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: AuraOS-ESP32-S3
           path: dist/
