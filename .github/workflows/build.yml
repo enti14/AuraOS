@@ -1,0 +1,59 @@
+name: Build Aura OS (ESP32-S3)
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Locate firmware source
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f platformio.ini ]]; then
+            dir=.
+          elif [[ -f AuraOS/platformio.ini ]]; then
+            dir=AuraOS
+          elif [[ -f AuraOS-ES3C28P-v5.zip ]]; then
+            unzip -q AuraOS-ES3C28P-v5.zip -d build-source
+            dir=build-source/AuraOS
+          else
+            echo "::error::Aura OS source missing. Upload AuraOS-ES3C28P-v5.zip or the extracted project."
+            exit 1
+          fi
+          test -f "$dir/platformio.ini"
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install build tools
+        run: python -m pip install platformio==6.1.18
+      - name: Compile
+        working-directory: ${{ steps.source.outputs.dir }}
+        run: pio run -e es3c28p
+      - name: Package firmware
+        shell: bash
+        env:
+          PROJECT: ${{ steps.source.outputs.dir }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          build="$PROJECT/.pio/build/es3c28p"
+          cp "$build/bootloader.bin" "$build/partitions.bin" "$build/firmware.bin" dist/
+          cp "$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin" dist/
+          python "$HOME/.platformio/packages/tool-esptoolpy/esptool.py" --chip esp32s3 merge_bin -o dist/AuraOS-merged.bin --flash_mode qio --flash_size 16MB --flash_freq 80m 0x0 dist/bootloader.bin 0x8000 dist/partitions.bin 0xe000 dist/boot_app0.bin 0x10000 dist/firmware.bin
+          sha256sum dist/*.bin > dist/SHA256SUMS.txt
+          python .github/scripts/make-flasher.py dist/AuraOS-merged.bin dist/AuraOS-Webflasher.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AuraOS-ESP32-S3
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
